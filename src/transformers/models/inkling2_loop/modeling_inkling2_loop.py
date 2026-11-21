@@ -370,7 +370,7 @@ class Inkling2LoopShortConvolution(nn.Module):
 
         conv_state = None if cache is None else cache.get_conv_state(cache_layer_idx, state_idx=self.conv_idx)
 
-        if conv_state is not None and seq_len == 1 and not cache.is_recording_past(cache_layer_idx):
+        if conv_state is not None and not cache.is_recording_past(cache_layer_idx) and seq_len == 1:
             hidden_states = causal_conv1d_update(
                 hidden_states, conv_state, self.conv1d.weight.squeeze(1), self.conv1d.bias
             )
