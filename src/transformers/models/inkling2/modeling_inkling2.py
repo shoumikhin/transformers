@@ -399,15 +399,20 @@ class Inkling2DynamicShortConvolution(nn.Module):
                 conv_kernel_size=self.conv_kernel_size,
             )
         context = F.pad(context, (self.conv_kernel_size - 1, 0))[..., -(seq_len + self.conv_kernel_size - 1) :]
-        # windows[..., lag] is the token `lag` steps back
-        windows = context.unfold(-1, self.conv_kernel_size, 1).flip(-1).transpose(1, 2)
-        windows = windows.reshape(batch_size, seq_len, self.num_heads, -1, self.conv_kernel_size)
+        context = context.transpose(1, 2).reshape(batch_size, -1, self.num_heads, hidden_size // self.num_heads)
         if (seq_idx := kwargs.get("seq_idx")) is not None:
-            seq_idx = seq_idx.to(windows.device)
+            seq_idx = seq_idx.to(context.device)
             context_seq_idx = torch.cat([seq_idx[:, :1].expand(-1, self.conv_kernel_size - 1), seq_idx], dim=1)
-            window_seq_idx = context_seq_idx.unfold(-1, self.conv_kernel_size, 1).flip(-1)
-            windows = windows * (window_seq_idx == seq_idx[..., None])[:, :, None, None, :]
-        hidden_states = (windows * weights).sum(-1).reshape(batch_size, seq_len, hidden_size)
+        # Tap `lag` reads the token `lag` steps back. Shifted slices instead of an overlapping `unfold` view keep the
+        # sequence length symbolic under `torch.export`.
+        hidden_states = 0
+        for lag in range(self.conv_kernel_size):
+            start = self.conv_kernel_size - 1 - lag
+            tap = context[:, start : start + seq_len]
+            if seq_idx is not None:
+                tap = tap * (context_seq_idx[:, start : start + seq_len] == seq_idx)[..., None, None]
+            hidden_states = hidden_states + tap * weights[..., lag]
+        hidden_states = hidden_states.reshape(batch_size, seq_len, hidden_size)
         hidden_states = (hidden_states + residual) / math.sqrt(2 * self.conv_kernel_size + 1)
         return hidden_states.to(input_dtype)
 
